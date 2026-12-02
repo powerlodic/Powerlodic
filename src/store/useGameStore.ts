@@ -12,17 +12,36 @@ export type QualityMode = 'ultra' | 'mobile';
 const STORAGE_KEY = 'powerlodic_3d_portfolio_cms_v1';
 
 /**
- * High-frequency telemetry updated every animation frame by PlayerController
- * and read by the circular HUD minimap without causing full-tree React re-renders.
+ * High-frequency telemetry updated every animation frame by PlayerController or active DrivableCar
+ * and read by the circular HUD minimap without causing React re-renders.
  */
 export const playerTelemetry = {
   x: 0,
   y: 1.5,
-  z: 4,
+  z: 7,
   yaw: 0,
   speed: 0,
   isGrounded: true,
 };
+
+/**
+ * High-frequency mobile/tablet touch driving input read directly by DrivableCar inside useFrame.
+ */
+export const vehicleTouchInput = {
+  throttle: false,
+  brake: false,
+  steerLeft: false,
+  steerRight: false,
+  handbrake: false,
+};
+
+export function resetVehicleTouchInput(): void {
+  vehicleTouchInput.throttle = false;
+  vehicleTouchInput.brake = false;
+  vehicleTouchInput.steerLeft = false;
+  vehicleTouchInput.steerRight = false;
+  vehicleTouchInput.handbrake = false;
+}
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -101,7 +120,14 @@ interface GameState {
   teleportRequest: TeleportRequest | null;
   siteContent: SiteContent;
 
-  // Actions
+  // Vehicle / GTA Driving State
+  nearbyCarId: string | null;
+  drivingCarId: string | null;
+  vehicleSpeed: number;
+  exitPosition: [number, number, number] | null;
+  exitCarSignal: number;
+
+  // World & UI Actions
   setActiveZone: (zone: ZoneId | null) => void;
   openBuildingModal: (zone: ZoneId) => void;
   closeBuildingModal: () => void;
@@ -116,6 +142,14 @@ interface GameState {
   setWorldReady: (ready: boolean) => void;
   fastTravelToZone: (zone: ZoneId | 'plaza') => void;
   clearTeleportRequest: () => void;
+
+  // Vehicle Actions
+  setNearbyCarId: (carId: string | null) => void;
+  enterCar: (carId: string) => void;
+  requestExitCar: () => void;
+  exitCar: (spawnPos: [number, number, number]) => void;
+  clearExitPosition: () => void;
+  setVehicleSpeed: (speed: number) => void;
 
   // CMS Actions
   updateBuildingMeta: (zone: ZoneId, updates: { roofTitle?: string; subtitle?: string }) => void;
@@ -141,6 +175,13 @@ export const useGameStore = create<GameState>((set, get) => ({
   worldReady: false,
   teleportRequest: null,
   siteContent: loadPersistedContent(),
+
+  // Vehicle defaults
+  nearbyCarId: null,
+  drivingCarId: null,
+  vehicleSpeed: 0,
+  exitPosition: null,
+  exitCarSignal: 0,
 
   setActiveZone: (zone) => set({ activeZone: zone }),
 
@@ -188,9 +229,14 @@ export const useGameStore = create<GameState>((set, get) => ({
   fastTravelToZone: (target) => {
     const content = get().siteContent;
     const position: [number, number, number] =
-      target === 'plaza' ? [0, 2.2, 6.5] : content.buildings[target].fastTravelPos;
-    const label = target === 'plaza' ? 'Central Plaza' : content.buildings[target].roofTitle;
+      target === 'plaza' ? [0, 1.8, 7.2] : content.buildings[target].fastTravelPos;
+    const label = target === 'plaza' ? 'Central Boulevard' : content.buildings[target].roofTitle;
+    resetVehicleTouchInput();
     set({
+      drivingCarId: null,
+      nearbyCarId: null,
+      vehicleSpeed: 0,
+      exitPosition: null,
       openModalZone: null,
       mode2D: false,
       teleportRequest: {
@@ -202,6 +248,35 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   clearTeleportRequest: () => set({ teleportRequest: null }),
+
+  setNearbyCarId: (nearbyCarId) => set({ nearbyCarId }),
+
+  enterCar: (carId) => {
+    resetVehicleTouchInput();
+    set({
+      drivingCarId: carId,
+      nearbyCarId: null,
+      exitPosition: null,
+      vehicleSpeed: 0,
+      openModalZone: null,
+    });
+  },
+
+  requestExitCar: () =>
+    set((state) => (state.drivingCarId ? { exitCarSignal: state.exitCarSignal + 1 } : state)),
+
+  exitCar: (spawnPos) => {
+    resetVehicleTouchInput();
+    set({
+      drivingCarId: null,
+      vehicleSpeed: 0,
+      exitPosition: spawnPos,
+    });
+  },
+
+  clearExitPosition: () => set({ exitPosition: null }),
+
+  setVehicleSpeed: (vehicleSpeed) => set({ vehicleSpeed }),
 
   updateBuildingMeta: (zone, updates) =>
     set((state) => {

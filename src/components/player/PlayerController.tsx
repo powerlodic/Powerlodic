@@ -69,9 +69,11 @@ function mapEcctrlStateToClip(
 function EcctrlAnimation({
   characterURL,
   animationSet,
+  visible,
 }: {
   characterURL: string;
   animationSet: AnimationSetMap;
+  visible: boolean;
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const { scene, animations } = useGLTF(characterURL, DRACO_PATH);
@@ -79,7 +81,6 @@ function EcctrlAnimation({
   const animState = useEcctrlAnimationStore((s) => s.animationState);
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
 
-  // Configure castShadow, receiveShadow, and frustumCulled = false on all Soldier meshes
   useEffect(() => {
     scene.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -91,8 +92,8 @@ function EcctrlAnimation({
     });
   }, [scene]);
 
-  // Smooth cross-fade between Soldier.glb animation clips
   useEffect(() => {
+    if (!visible) return;
     const clipName = mapEcctrlStateToClip(animState, animationSet);
     const nextAction = actions[clipName] ?? actions[animationSet.idle];
     if (!nextAction) return;
@@ -103,21 +104,24 @@ function EcctrlAnimation({
 
     nextAction.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.18).play();
     activeActionRef.current = nextAction;
-  }, [actions, animState, animationSet]);
+  }, [actions, animState, animationSet, visible]);
 
   return (
-    <group ref={groupRef} position={[0, -0.88, 0]} rotation={[0, Math.PI, 0]} dispose={null}>
+    <group
+      ref={groupRef}
+      visible={visible}
+      position={[0, -0.88, 0]}
+      rotation={[0, Math.PI, 0]}
+      dispose={null}
+    >
       <primitive object={scene} />
     </group>
   );
 }
 
-/**
- * Lightweight PBR placeholder rendered while Soldier.glb streams in or if WebGL fallback triggers.
- */
-function CharacterLoadingFallback() {
+function CharacterLoadingFallback({ visible }: { visible: boolean }) {
   return (
-    <group position={[0, -0.1, 0]}>
+    <group visible={visible} position={[0, -0.1, 0]}>
       <mesh castShadow receiveShadow>
         <capsuleGeometry args={[0.28, 0.9, 8, 16]} />
         <meshStandardMaterial color="#1e293b" roughness={0.45} metalness={0.35} />
@@ -129,7 +133,7 @@ function CharacterLoadingFallback() {
 export function PlayerController() {
   const ecctrlRef = useRef<EcctrlHandle>(null);
   const cameraControlsRef = useRef<EcctrlCameraControlsHandle>(null);
-  const prevTargetRef = useRef(new THREE.Vector3(0, 2.2, 7.2));
+  const prevTargetRef = useRef(new THREE.Vector3(0, 1.8, 7.2));
   const initializedCamRef = useRef(false);
   const tempPosRef = useRef(new THREE.Vector3());
   const tempCamPosRef = useRef(new THREE.Vector3());
@@ -142,11 +146,16 @@ export function PlayerController() {
   const openModalZone = useGameStore((s) => s.openModalZone);
   const liveEditorOpen = useGameStore((s) => s.liveEditorOpen);
   const mode2D = useGameStore((s) => s.mode2D);
+  const drivingCarId = useGameStore((s) => s.drivingCarId);
+  const exitPosition = useGameStore((s) => s.exitPosition);
   const teleportRequest = useGameStore((s) => s.teleportRequest);
+
   const clearTeleportRequest = useGameStore((s) => s.clearTeleportRequest);
+  const clearExitPosition = useGameStore((s) => s.clearExitPosition);
   const setWorldReady = useGameStore((s) => s.setWorldReady);
 
-  const controlsLocked = openModalZone !== null || liveEditorOpen || mode2D;
+  const isDriving = drivingCarId !== null;
+  const controlsLocked = openModalZone !== null || liveEditorOpen || mode2D || isDriving;
 
   useEffect(() => {
     setWorldReady(true);
@@ -157,9 +166,62 @@ export function PlayerController() {
     const camCtrl = cameraControlsRef.current;
     if (!camCtrl || initializedCamRef.current) return;
     initializedCamRef.current = true;
-    void camCtrl.setLookAt(0, 4.4, 14.5, 0, 1.8, 7.2, false);
-    prevTargetRef.current.set(0, 1.8, 7.2);
+    void camCtrl.setLookAt(0, 4.2, 14.5, 0, 1.6, 7.2, false);
+    prevTargetRef.current.set(0, 1.6, 7.2);
   }, []);
+
+  // Freeze and stash player capsule safely out of the way while driving a car
+  useEffect(() => {
+    const handle = ecctrlRef.current;
+    if (!handle?.body) return;
+
+    if (isDriving) {
+      handle.setMovement({
+        forward: false,
+        backward: false,
+        leftward: false,
+        rightward: false,
+        run: false,
+        jump: false,
+        joystick: { x: 0, y: 0 },
+      });
+      handle.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      handle.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      handle.body.setTranslation({ x: 0, y: -50, z: 0 }, true);
+    }
+  }, [isDriving]);
+
+  // Respawn player cleanly beside the left driver door on exiting a vehicle
+  useEffect(() => {
+    if (isDriving || !exitPosition) return;
+    const handle = ecctrlRef.current;
+    if (!handle?.body) return;
+
+    const [ex, ey, ez] = exitPosition;
+    handle.body.setTranslation({ x: ex, y: ey, z: ez }, true);
+    handle.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    handle.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+
+    if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+      const pCam = camera as THREE.PerspectiveCamera;
+      pCam.fov = 50;
+      pCam.updateProjectionMatrix();
+    }
+
+    const camCtrl = cameraControlsRef.current;
+    if (camCtrl) {
+      const camX = ex;
+      const camY = ey + 2.4;
+      const camZ = ez + 6.2;
+      void camCtrl.setLookAt(camX, camY, camZ, ex, ey + 0.65, ez, false);
+      prevTargetRef.current.set(ex, ey + 0.65, ez);
+    }
+
+    playerTelemetry.x = ex;
+    playerTelemetry.y = ey;
+    playerTelemetry.z = ez;
+    clearExitPosition();
+  }, [camera, clearExitPosition, exitPosition, isDriving]);
 
   // Handle Fast Travel teleportation smoothly
   useEffect(() => {
@@ -179,7 +241,7 @@ export function PlayerController() {
       const len = Math.hypot(dirX, dirZ) || 1;
       const camX = tx + (dirX / len) * 6.5;
       const camZ = tz + (dirZ / len) * 6.5;
-      void camCtrl.setLookAt(camX, ty + 2.8, camZ, tx, ty + 0.8, tz, true);
+      void camCtrl.setLookAt(camX, ty + 2.6, camZ, tx, ty + 0.8, tz, true);
       prevTargetRef.current.set(tx, ty + 0.8, tz);
     }
 
@@ -191,6 +253,9 @@ export function PlayerController() {
 
   // Sync Keyboard + Touch Joystick + Virtual Buttons -> Ecctrl + Follow Camera + Minimap Telemetry
   useFrame(() => {
+    // While driving, DrivableCar owns camera & minimap telemetry completely
+    if (isDriving) return;
+
     const handle = ecctrlRef.current;
     if (!handle) return;
 
@@ -270,9 +335,9 @@ export function PlayerController() {
     camera.getWorldDirection(camDirRef.current);
     playerTelemetry.yaw = Math.atan2(camDirRef.current.x, camDirRef.current.z);
 
-    // Safety net if player somehow falls below ground
+    // Safety net if walking player falls below ground
     if (pos.y < -10 && handle.body) {
-      handle.body.setTranslation({ x: 0, y: 2.2, z: 7.2 }, true);
+      handle.body.setTranslation({ x: 0, y: 2.0, z: 7.2 }, true);
       handle.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     }
   });
@@ -281,7 +346,7 @@ export function PlayerController() {
     <>
       <EcctrlCameraControls
         ref={cameraControlsRef}
-        makeDefault
+        makeDefault={!isDriving}
         enabled={!controlsLocked}
         minDistance={3.4}
         maxDistance={15}
@@ -295,7 +360,8 @@ export function PlayerController() {
 
       <Ecctrl
         ref={ecctrlRef}
-        position={[0, 2.2, 7.2]}
+        type={isDriving ? 'kinematicPosition' : 'dynamic'}
+        position={[0, 1.8, 7.2]}
         name="player-character"
         capsuleHalfHeight={0.44}
         capsuleRadius={0.32}
@@ -308,11 +374,12 @@ export function PlayerController() {
         enable={!controlsLocked}
         userData={{ isPlayer: true }}
       >
-        <ModelErrorBoundary fallback={<CharacterLoadingFallback />}>
-          <Suspense fallback={<CharacterLoadingFallback />}>
+        <ModelErrorBoundary fallback={<CharacterLoadingFallback visible={!isDriving} />}>
+          <Suspense fallback={<CharacterLoadingFallback visible={!isDriving} />}>
             <EcctrlAnimation
               characterURL={CHARACTER_MODEL_URL}
               animationSet={SOLDIER_ANIMATION_SET}
+              visible={!isDriving}
             />
           </Suspense>
         </ModelErrorBoundary>

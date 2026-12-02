@@ -12,34 +12,14 @@ const DOWNLOADS = [
     dest: 'public/models/character.glb',
   },
   {
-    name: 'ferrari.glb (Sports Car)',
+    name: 'ferrari.glb (Drivable Sports Car)',
     url: 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb',
     dest: 'public/models/ferrari.glb',
   },
   {
-    name: 'LittlestTokyo.glb (City Landmark)',
-    url: 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/LittlestTokyo.glb',
-    dest: 'public/models/city-landmark.glb',
-  },
-  {
-    name: 'brick_diffuse.jpg',
-    url: 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/brick_diffuse.jpg',
-    dest: 'public/textures/brick_diffuse.jpg',
-  },
-  {
-    name: 'brick_bump.jpg',
-    url: 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/brick_bump.jpg',
-    dest: 'public/textures/brick_bump.jpg',
-  },
-  {
-    name: 'grasslight-big.jpg',
-    url: 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/terrain/grasslight-big.jpg',
-    dest: 'public/textures/grass.jpg',
-  },
-  {
-    name: 'cloud.png (Volumetric Cloud Sprite)',
-    url: 'https://rawcdn.githack.com/pmndrs/drei-assets/9225a9f1fbd449d9411125c2f419b843d0308c9f/cloud.png',
-    dest: 'public/textures/cloud.png',
+    name: 'city-sky.hdr (Photographic Sky HDRI)',
+    url: 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/equirectangular/venice_sunset_1k.hdr',
+    dest: 'public/hdri/city-sky.hdr',
   },
 ];
 
@@ -86,7 +66,8 @@ async function main() {
     await downloadFile(item);
   }
   await copyDracoDecoders();
-  console.log('\nAll Three.js official 3D assets, PBR textures, and local Draco decoders are ready!');
+  console.log('\nAll photorealistic 3D assets, HDRI sky, and local Draco decoders are ready!');
+  console.log('Optional: Place your custom realistic city model at public/models/gta-city.glb');
 }
 
 main().catch((err) => {

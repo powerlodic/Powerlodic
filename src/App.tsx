@@ -3,13 +3,13 @@ import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { KeyboardControls, Loader, type KeyboardControlsEntry } from '@react-three/drei';
 import { Joystick as EcctrlJoystick, VirtualButton } from 'ecctrl/input';
-import { DoorOpen } from 'lucide-react';
+import { Car, ChevronLeft, ChevronRight, DoorOpen, LogOut } from 'lucide-react';
 import { Experience } from './components/world/Experience';
 import { HUD } from './components/ui/HUD';
 import { BuildingModal } from './components/ui/BuildingModal';
 import { LiveEditorModal } from './components/ui/LiveEditorModal';
 import { Mode2DView } from './components/ui/Mode2DView';
-import { useGameStore } from './store/useGameStore';
+import { useGameStore, vehicleTouchInput } from './store/useGameStore';
 
 type ControlName =
   | 'forward'
@@ -21,7 +21,9 @@ type ControlName =
   | 'interact';
 
 /**
- * Touch Device Controls Overlay: EcctrlJoystick (bottom-left) + Jump, Sprint & Enter Building buttons (bottom-right).
+ * Touch Device Controls Overlay:
+ * - Walking mode: EcctrlJoystick (bottom-left) + Jump, Sprint, Enter Building [E], and Enter Car [F] (bottom-right)
+ * - Driving mode: Left/Right Steer buttons (bottom-left) + GAS, REM/MUNDUR, and KELUAR [F] (bottom-right)
  */
 function TouchControlsOverlay() {
   const touchUI = useGameStore((s) => s.touchUI);
@@ -29,13 +31,127 @@ function TouchControlsOverlay() {
   const openModalZone = useGameStore((s) => s.openModalZone);
   const liveEditorOpen = useGameStore((s) => s.liveEditorOpen);
   const activeZone = useGameStore((s) => s.activeZone);
-  const openBuildingModal = useGameStore((s) => s.openBuildingModal);
+  const nearbyCarId = useGameStore((s) => s.nearbyCarId);
+  const drivingCarId = useGameStore((s) => s.drivingCarId);
   const siteContent = useGameStore((s) => s.siteContent);
+
+  const openBuildingModal = useGameStore((s) => s.openBuildingModal);
+  const enterCar = useGameStore((s) => s.enterCar);
+  const requestExitCar = useGameStore((s) => s.requestExitCar);
 
   if (!touchUI || mode2D || openModalZone || liveEditorOpen) return null;
 
+  const isDriving = drivingCarId !== null;
   const activeMeta = activeZone ? siteContent.buildings[activeZone] : null;
 
+  // === DRIVING MODE TOUCH UI ===
+  if (isDriving) {
+    return (
+      <div className="touch-hud-none fixed inset-0 z-30 pointer-events-none">
+        {/* Bottom-Left: Steer Left & Steer Right */}
+        <div className="pointer-events-auto fixed bottom-6 left-5 flex items-center gap-3">
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              vehicleTouchInput.steerLeft = true;
+            }}
+            onPointerUp={() => {
+              vehicleTouchInput.steerLeft = false;
+            }}
+            onPointerCancel={() => {
+              vehicleTouchInput.steerLeft = false;
+            }}
+            onPointerLeave={() => {
+              vehicleTouchInput.steerLeft = false;
+            }}
+            className="w-16 h-16 rounded-2xl bg-slate-950/75 border-2 border-white/25 backdrop-blur-md text-white flex items-center justify-center active:scale-95 active:bg-sky-500/40 active:border-sky-400 shadow-xl"
+            aria-label="Belok Kiri"
+          >
+            <ChevronLeft className="w-8 h-8" />
+          </button>
+
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              vehicleTouchInput.steerRight = true;
+            }}
+            onPointerUp={() => {
+              vehicleTouchInput.steerRight = false;
+            }}
+            onPointerCancel={() => {
+              vehicleTouchInput.steerRight = false;
+            }}
+            onPointerLeave={() => {
+              vehicleTouchInput.steerRight = false;
+            }}
+            className="w-16 h-16 rounded-2xl bg-slate-950/75 border-2 border-white/25 backdrop-blur-md text-white flex items-center justify-center active:scale-95 active:bg-sky-500/40 active:border-sky-400 shadow-xl"
+            aria-label="Belok Kanan"
+          >
+            <ChevronRight className="w-8 h-8" />
+          </button>
+        </div>
+
+        {/* Bottom-Right: KELUAR [F], REM / MUNDUR (Red), GAS (Green) */}
+        <div className="pointer-events-auto fixed bottom-6 right-5 flex flex-col items-end gap-3">
+          <button
+            type="button"
+            onClick={requestExitCar}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs tracking-wide shadow-lg shadow-amber-500/30 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>KELUAR [F]</span>
+          </button>
+
+          <div className="flex items-end gap-3">
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                vehicleTouchInput.brake = true;
+              }}
+              onPointerUp={() => {
+                vehicleTouchInput.brake = false;
+              }}
+              onPointerCancel={() => {
+                vehicleTouchInput.brake = false;
+              }}
+              onPointerLeave={() => {
+                vehicleTouchInput.brake = false;
+              }}
+              className="w-20 h-16 rounded-2xl bg-rose-600/80 border-2 border-rose-300/60 backdrop-blur-md text-white font-extrabold text-[11px] tracking-wider flex flex-col items-center justify-center active:scale-95 active:bg-rose-500 shadow-xl"
+            >
+              <span>REM</span>
+              <span className="text-[9px] font-medium text-rose-100">MUNDUR</span>
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                vehicleTouchInput.throttle = true;
+              }}
+              onPointerUp={() => {
+                vehicleTouchInput.throttle = false;
+              }}
+              onPointerCancel={() => {
+                vehicleTouchInput.throttle = false;
+              }}
+              onPointerLeave={() => {
+                vehicleTouchInput.throttle = false;
+              }}
+              className="w-20 h-24 rounded-2xl bg-emerald-500/85 border-2 border-emerald-200/70 backdrop-blur-md text-slate-950 font-black text-xs tracking-widest flex items-center justify-center active:scale-95 active:bg-emerald-400 shadow-xl shadow-emerald-500/30"
+            >
+              GAS
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // === WALKING MODE TOUCH UI ===
   return (
     <div className="touch-hud-none fixed inset-0 z-30 pointer-events-none">
       {/* Left Virtual Analog Joystick */}
@@ -71,7 +187,7 @@ function TouchControlsOverlay() {
         />
       </div>
 
-      {/* Right Action Buttons: Jump, Sprint, and Contextual Enter Building */}
+      {/* Right Action Buttons: Jump, Sprint, Contextual Enter Car [F], and Enter Building [E] */}
       <div className="pointer-events-auto">
         <VirtualButton
           id="jump"
@@ -124,6 +240,17 @@ function TouchControlsOverlay() {
           }}
         />
 
+        {nearbyCarId && (
+          <button
+            type="button"
+            onClick={() => enterCar(nearbyCarId)}
+            className="fixed bottom-[118px] right-[112px] z-30 flex items-center gap-1.5 px-4 py-3.5 rounded-2xl bg-sky-400 text-slate-950 font-extrabold text-xs tracking-wide shadow-[0_0_28px_rgba(56,189,248,0.65)] active:scale-95 transition cursor-pointer"
+          >
+            <Car className="w-4 h-4" />
+            <span>NAIK [F]</span>
+          </button>
+        )}
+
         {activeMeta && (
           <button
             type="button"
@@ -163,7 +290,6 @@ export function App() {
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#090d16]">
       <KeyboardControls map={keyboardMap}>
-        {/* 3D Open-World Viewport */}
         <div
           className={`w-full h-full transition-opacity duration-300 ${
             mode2D ? 'opacity-0 pointer-events-none' : 'opacity-100'
@@ -175,8 +301,8 @@ export function App() {
             camera={{
               fov: 50,
               near: 0.1,
-              far: 260,
-              position: [0, 4.4, 13.8],
+              far: 320,
+              position: [0, 4.2, 14.5],
             }}
             gl={{
               antialias: quality === 'ultra',
@@ -191,17 +317,14 @@ export function App() {
           </Canvas>
         </div>
 
-        {/* Interactive GTA HUD & Touch Controls */}
         {!mode2D && <HUD />}
         <TouchControlsOverlay />
 
-        {/* Modals & Mode Baca 2D */}
         <BuildingModal />
         <LiveEditorModal />
         {mode2D && <Mode2DView />}
       </KeyboardControls>
 
-      {/* Drei Asset Loader Overlay */}
       <Loader
         containerStyles={{
           background: 'rgba(7, 11, 22, 0.94)',

@@ -1,3 +1,4 @@
-# Place custom 3D GLB assets here:
-# - character.glb (Mixamo rigged character with Idle, Walk, Run, Jump, Fall animations)
-# - city-block.glb (Blender city environment model)
+# 3D GLB assets in this folder:
+# - character.glb (Soldier.glb rigged character)
+# - ferrari.glb   (Drivable Ferrari sports car)
+# - gta-city.glb  (Drop your custom realistic city GLB here for automatic Box3 grounding & trimesh physics)

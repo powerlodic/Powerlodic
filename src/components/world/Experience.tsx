@@ -6,110 +6,80 @@ import { ToneMappingMode } from 'postprocessing';
 import { useGameStore, type AtmosphereMode } from '../../store/useGameStore';
 import { ModelErrorBoundary } from '../../utils/useModelExists';
 import { CityMap } from './CityMap';
-import { NatureFoliage } from './NatureFoliage';
-import { SkyAndClouds } from './SkyAndClouds';
 import { PlayerController } from '../player/PlayerController';
 
-interface AtmosphereConfig {
-  bg: string;
+const CITY_HDRI_URL = './hdri/city-sky.hdr';
+
+interface LightingConfig {
   fogColor: string;
-  fogNear: number;
-  fogFar: number;
+  fogDensity: number;
   sunPos: [number, number, number];
   sunColor: string;
   sunIntensity: number;
   hemiSky: string;
   hemiGround: string;
   hemiIntensity: number;
-  envPreset: 'sunset' | 'night' | 'city';
   envIntensity: number;
-  bloomIntensity: number;
+  bgIntensity: number;
 }
 
-const ATMOSPHERE_CONFIGS: Record<AtmosphereMode, AtmosphereConfig> = {
+const LIGHTING_CONFIGS: Record<AtmosphereMode, LightingConfig> = {
   sunset: {
-    bg: '#1c1326',
-    fogColor: '#25172c',
-    fogNear: 34,
-    fogFar: 118,
-    sunPos: [-42, 18, -32],
-    sunColor: '#ffad5c',
-    sunIntensity: 2.8,
-    hemiSky: '#f59e0b',
-    hemiGround: '#1e1b4b',
-    hemiIntensity: 0.72,
-    envPreset: 'sunset',
-    envIntensity: 0.9,
-    bloomIntensity: 0.72,
+    fogColor: '#1e2430',
+    fogDensity: 0.008,
+    sunPos: [-45, 22, -36],
+    sunColor: '#ffbd7a',
+    sunIntensity: 2.6,
+    hemiSky: '#fde68a',
+    hemiGround: '#1e2430',
+    hemiIntensity: 0.55,
+    envIntensity: 1.0,
+    bgIntensity: 1.0,
   },
   'night-rain': {
-    bg: '#090d16',
-    fogColor: '#090d16',
-    fogNear: 26,
-    fogFar: 98,
-    sunPos: [28, 34, -22],
-    sunColor: '#7dd3fc',
-    sunIntensity: 1.25,
+    fogColor: '#0b101b',
+    fogDensity: 0.011,
+    sunPos: [30, 38, -24],
+    sunColor: '#93c5fd',
+    sunIntensity: 1.15,
     hemiSky: '#38bdf8',
     hemiGround: '#090d16',
-    hemiIntensity: 0.45,
-    envPreset: 'night',
-    envIntensity: 0.7,
-    bloomIntensity: 1.15,
+    hemiIntensity: 0.35,
+    envIntensity: 0.55,
+    bgIntensity: 0.28,
   },
   'clear-day': {
-    bg: '#7db8f0',
-    fogColor: '#a6d1f7',
-    fogNear: 44,
-    fogFar: 138,
-    sunPos: [32, 48, 24],
+    fogColor: '#8aa4c2',
+    fogDensity: 0.0055,
+    sunPos: [36, 52, 26],
     sunColor: '#fffbeb',
     sunIntensity: 3.1,
-    hemiSky: '#bae6fd',
+    hemiSky: '#e0f2fe',
     hemiGround: '#334155',
-    hemiIntensity: 0.95,
-    envPreset: 'city',
-    envIntensity: 1.0,
-    bloomIntensity: 0.4,
+    hemiIntensity: 0.85,
+    envIntensity: 1.15,
+    bgIntensity: 1.18,
   },
 };
 
-/**
- * Fallback Procedural HDRI Environment using Lightformers in case offline mode blocks CDN presets.
- */
-function ProceduralEnvironmentFallback({ atmosphere }: { atmosphere: AtmosphereMode }) {
-  const skyTint =
-    atmosphere === 'sunset'
-      ? '#fb923c'
-      : atmosphere === 'night-rain'
-        ? '#0ea5e9'
-        : '#e0f2fe';
-
+function ProceduralEnvironmentFallback() {
   return (
     <Environment resolution={256} frames={1}>
       <Lightformer
         form="ring"
-        intensity={2.2}
-        color={skyTint}
-        position={[0, 12, 0]}
+        intensity={2.0}
+        color="#fb923c"
+        position={[0, 14, 0]}
         rotation={[Math.PI / 2, 0, 0]}
-        scale={24}
+        scale={28}
       />
       <Lightformer
         form="rect"
-        intensity={1.6}
+        intensity={1.5}
         color="#ffffff"
-        position={[18, 6, 12]}
+        position={[20, 8, 12]}
         rotation={[0, -Math.PI / 3, 0]}
-        scale={[12, 6, 1]}
-      />
-      <Lightformer
-        form="rect"
-        intensity={1.2}
-        color="#38bdf8"
-        position={[-18, 6, -12]}
-        rotation={[0, Math.PI / 3, 0]}
-        scale={[12, 6, 1]}
+        scale={[14, 6, 1]}
       />
     </Environment>
   );
@@ -120,25 +90,27 @@ export function Experience() {
   const quality = useGameStore((s) => s.quality);
   const mode2D = useGameStore((s) => s.mode2D);
 
-  const cfg = ATMOSPHERE_CONFIGS[atmosphere];
+  const cfg = LIGHTING_CONFIGS[atmosphere];
   const shadowSize = quality === 'ultra' ? 2048 : 1024;
 
   return (
     <>
-      <color attach="background" args={[cfg.bg]} />
-      <fog attach="fog" args={[cfg.fogColor, cfg.fogNear, cfg.fogFar]} />
+      {/* Distant Atmospheric Horizon Fog (GTA V style) */}
+      <fogExp2 attach="fog" args={[cfg.fogColor, cfg.fogDensity]} />
 
-      {/* HDRI Reflections & IBL with zero-crash fallback */}
-      <ModelErrorBoundary fallback={<ProceduralEnvironmentFallback atmosphere={atmosphere} />}>
-        <Suspense fallback={<ProceduralEnvironmentFallback atmosphere={atmosphere} />}>
-          <Environment preset={cfg.envPreset} environmentIntensity={cfg.envIntensity} />
+      {/* Real Photographic HDRI Sky & Reflections (./hdri/city-sky.hdr) */}
+      <ModelErrorBoundary fallback={<ProceduralEnvironmentFallback />}>
+        <Suspense fallback={<ProceduralEnvironmentFallback />}>
+          <Environment
+            files={CITY_HDRI_URL}
+            background
+            environmentIntensity={cfg.envIntensity}
+            backgroundIntensity={cfg.bgIntensity}
+          />
         </Suspense>
       </ModelErrorBoundary>
 
-      {/* Sky Dome, 6 Volumetric Cloud Clusters, Stars & Night Rain */}
-      <SkyAndClouds />
-
-      {/* Primary Directional Sun/Moon Shadow Light */}
+      {/* Cinematic Directional Sun Shadow Light */}
       <hemisphereLight args={[cfg.hemiSky, cfg.hemiGround, cfg.hemiIntensity]} />
       <directionalLight
         castShadow
@@ -147,60 +119,30 @@ export function Experience() {
         color={cfg.sunColor}
         shadow-mapSize-width={shadowSize}
         shadow-mapSize-height={shadowSize}
-        shadow-camera-left={-52}
-        shadow-camera-right={52}
-        shadow-camera-top={52}
-        shadow-camera-bottom={-52}
+        shadow-camera-left={-55}
+        shadow-camera-right={55}
+        shadow-camera-top={55}
+        shadow-camera-bottom={-55}
         shadow-camera-near={1}
-        shadow-camera-far={145}
+        shadow-camera-far={160}
         shadow-bias={-0.0004}
         shadow-normalBias={0.03}
       />
 
-      {/* Urban Accent Fill Lights for Golden Sunset & Night Rain Depth */}
-      {atmosphere !== 'clear-day' && (
-        <>
-          <pointLight
-            position={[0, 5.5, 0]}
-            color={atmosphere === 'night-rain' ? '#38bdf8' : '#f59e0b'}
-            intensity={18}
-            distance={32}
-            decay={2}
-          />
-          <pointLight
-            position={[-14, 5, -14]}
-            color="#f59e0b"
-            intensity={12}
-            distance={24}
-            decay={2}
-          />
-          <pointLight
-            position={[14, 5, -14]}
-            color="#38bdf8"
-            intensity={14}
-            distance={28}
-            decay={2}
-          />
-        </>
-      )}
-
-      {/* Instanced 24 City Trees & 40 Ornamental Shrubs with Wind Sway */}
-      <NatureFoliage />
-
-      {/* Rapier Physics World: City Map + Soldier Character Controller */}
+      {/* Rapier Physics World: Realistic GTA City + Drivable Ferraris + Soldier */}
       <Physics gravity={[0, -20, 0]} paused={mode2D}>
         <CityMap />
         <PlayerController />
       </Physics>
 
-      {/* Photorealistic Post-Processing (Ultra PBR mode) */}
+      {/* ACES Filmic ToneMapping + Controlled HDR Bloom */}
       {quality === 'ultra' && (
         <EffectComposer multisampling={0}>
           <Bloom
             mipmapBlur
             luminanceThreshold={1.1}
             luminanceSmoothing={0.22}
-            intensity={cfg.bloomIntensity}
+            intensity={0.4}
           />
           <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
         </EffectComposer>
