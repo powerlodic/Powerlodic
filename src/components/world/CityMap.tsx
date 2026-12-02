@@ -11,7 +11,7 @@ import {
 import type { BuildingZoneMeta, ZoneId } from '../../data/siteContent';
 import { useGameStore, type AtmosphereMode } from '../../store/useGameStore';
 import { createWetAsphaltTextures } from '../../utils/pbrTextures';
-import { ModelErrorBoundary, useModelExists } from '../../utils/useModelExists';
+import { ModelErrorBoundary } from '../../utils/useModelExists';
 import { DrivableCar } from './DrivableCar';
 
 const DRACO_PATH = './draco/';
@@ -270,22 +270,23 @@ function MinimalAsphaltFallback({ atmosphere }: { atmosphere: AtmosphereMode }) 
 }
 
 /**
- * Safety world perimeter boundaries so neither player nor speeding Ferrari leaves the map.
+ * Permanent safety ground slab & world perimeter boundaries so Soldier and Ferraris
+ * stay solidly grounded from frame 0 (even while GLB trimesh streams in).
  */
 function WorldBoundaries() {
-  const limit = 105;
+  const limit = 68;
   return (
     <RigidBody type="fixed" colliders={false}>
-      <CuboidCollider args={[limit, 12, 1]} position={[0, 6, -limit]} />
-      <CuboidCollider args={[limit, 12, 1]} position={[0, 6, limit]} />
-      <CuboidCollider args={[1, 12, limit]} position={[-limit, 6, 0]} />
-      <CuboidCollider args={[1, 12, limit]} position={[limit, 6, 0]} />
+      <CuboidCollider args={[78, 0.5, 78]} position={[0, -0.51, 0]} friction={1.0} />
+      <CuboidCollider args={[limit, 14, 1]} position={[0, 7, -limit]} />
+      <CuboidCollider args={[limit, 14, 1]} position={[0, 7, limit]} />
+      <CuboidCollider args={[1, 14, limit]} position={[-limit, 7, 0]} />
+      <CuboidCollider args={[1, 14, limit]} position={[limit, 7, 0]} />
     </RigidBody>
   );
 }
 
 export function CityMap() {
-  const hasRealisticCity = useModelExists(GTA_CITY_URL);
   const siteContent = useGameStore((s) => s.siteContent);
   const atmosphere = useGameStore((s) => s.atmosphere);
   const activeZone = useGameStore((s) => s.activeZone);
@@ -298,24 +299,20 @@ export function CityMap() {
     rot: [number, number, number];
     color: string;
   }[] = [
-    { id: 'ferrari-rosso', pos: [-2.8, 0.2, 5.4], rot: [0, 0, 0], color: '#dc2626' },
-    { id: 'ferrari-blu', pos: [4.2, 0.2, -9.5], rot: [0, Math.PI, 0], color: '#0284c7' },
-    { id: 'ferrari-giallo', pos: [14.5, 0.2, -3.8], rot: [0, Math.PI / 2, 0], color: '#f59e0b' },
-    { id: 'ferrari-bianco', pos: [-14.5, 0.2, 3.8], rot: [0, -Math.PI / 2, 0], color: '#f1f5f9' },
+    { id: 'ferrari-rosso', pos: [-2.8, 0.25, 5.4], rot: [0, 0, 0], color: '#dc2626' },
+    { id: 'ferrari-blu', pos: [4.2, 0.25, -9.5], rot: [0, Math.PI, 0], color: '#0284c7' },
+    { id: 'ferrari-giallo', pos: [14.5, 0.25, -3.8], rot: [0, Math.PI / 2, 0], color: '#f59e0b' },
+    { id: 'ferrari-bianco', pos: [-14.5, 0.25, 3.8], rot: [0, -Math.PI / 2, 0], color: '#f1f5f9' },
   ];
 
   return (
     <group>
-      {/* Realistic GTA City GLB with trimesh physics & Box3 auto-grounding (or clean wet asphalt fallback) */}
-      {hasRealisticCity ? (
-        <ModelErrorBoundary fallback={<MinimalAsphaltFallback atmosphere={atmosphere} />}>
-          <Suspense fallback={<MinimalAsphaltFallback atmosphere={atmosphere} />}>
-            <RealisticGTACityModel />
-          </Suspense>
-        </ModelErrorBoundary>
-      ) : (
-        <MinimalAsphaltFallback atmosphere={atmosphere} />
-      )}
+      {/* Complete Custom Realistic GTA City GLB with trimesh physics & Box3 auto-grounding */}
+      <ModelErrorBoundary fallback={<MinimalAsphaltFallback atmosphere={atmosphere} />}>
+        <Suspense fallback={<MinimalAsphaltFallback atmosphere={atmosphere} />}>
+          <RealisticGTACityModel />
+        </Suspense>
+      </ModelErrorBoundary>
 
       {/* 4 Drivable GTA Ferrari Sports Cars */}
       <Suspense fallback={null}>
@@ -344,3 +341,5 @@ export function CityMap() {
     </group>
   );
 }
+
+useGLTF.preload(GTA_CITY_URL, DRACO_PATH);

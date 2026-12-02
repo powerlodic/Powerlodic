@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "fetch-assets": "node scripts/fetch-assets.mjs"
+    "fetch-assets": "node scripts/fetch-assets.mjs",
+    "generate-city": "node scripts/generate-gta-city.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
