@@ -1,0 +1,3 @@
+# Place custom 3D GLB assets here:
+# - character.glb (Mixamo rigged character with Idle, Walk, Run, Jump, Fall animations)
+# - city-block.glb (Blender city environment model)
