@@ -1,15 +1,23 @@
-import { Suspense, useMemo } from 'react';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { KeyboardControls, Loader, type KeyboardControlsEntry } from '@react-three/drei';
-import { Joystick as EcctrlJoystick, VirtualButton } from 'ecctrl/input';
+import {
+  VirtualButton,
+  useButtonStore,
+  useJoystickStore,
+} from 'ecctrl/input';
 import { Car, ChevronLeft, ChevronRight, DoorOpen, LogOut } from 'lucide-react';
 import { Experience } from './components/world/Experience';
 import { HUD } from './components/ui/HUD';
 import { BuildingModal } from './components/ui/BuildingModal';
 import { LiveEditorModal } from './components/ui/LiveEditorModal';
 import { Mode2DView } from './components/ui/Mode2DView';
-import { useGameStore, vehicleTouchInput } from './store/useGameStore';
+import {
+  resetVehicleTouchInput,
+  useGameStore,
+  vehicleTouchInput,
+} from './store/useGameStore';
 
 type ControlName =
   | 'forward'
@@ -21,8 +29,178 @@ type ControlName =
   | 'interact';
 
 /**
+ * Multi-touch-safe Virtual Trackpad / Joystick synced directly to Ecctrl's useJoystickStore.
+ * Tracks individual touch/pointer IDs on window so rotating the camera with a second finger
+ * or lifting the thumb outside the pad ALWAYS resets immediately to (0, 0).
+ */
+function MobileTrackpad({ maxRadius = 48 }: { maxRadius?: number }) {
+  const baseRef = useRef<HTMLDivElement>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const centerRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const updateFromClientXY = (clientX: number, clientY: number) => {
+      if (!centerRef.current || !knobRef.current) return;
+      let dx = clientX - centerRef.current.x;
+      let dy = clientY - centerRef.current.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRadius) {
+        dx = (dx / dist) * maxRadius;
+        dy = (dy / dist) * maxRadius;
+      }
+      knobRef.current.style.transition = 'none';
+      knobRef.current.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+
+      const nx = dx / maxRadius;
+      const ny = -dy / maxRadius;
+      if (Math.hypot(nx, ny) < 0.08) {
+        useJoystickStore.getState().resetJoystick('default');
+      } else {
+        useJoystickStore.getState().setJoystick(nx, ny, 'default');
+      }
+    };
+
+    const releaseStick = (pointerId?: number) => {
+      if (pointerId !== undefined && activePointerIdRef.current !== pointerId) return;
+      activePointerIdRef.current = null;
+      centerRef.current = null;
+      if (knobRef.current) {
+        knobRef.current.style.transition = 'transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)';
+        knobRef.current.style.transform = 'translate(-50%, -50%)';
+      }
+      useJoystickStore.getState().resetJoystick('default');
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (activePointerIdRef.current === e.pointerId) {
+        updateFromClientXY(e.clientX, e.clientY);
+      }
+    };
+
+    const onPointerEnd = (e: PointerEvent) => {
+      releaseStick(e.pointerId);
+    };
+
+    const onWindowBlur = () => releaseStick();
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerEnd, { passive: true });
+    window.addEventListener('pointercancel', onPointerEnd, { passive: true });
+    window.addEventListener('blur', onWindowBlur);
+
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+      window.removeEventListener('blur', onWindowBlur);
+      useJoystickStore.getState().resetJoystick('default');
+    };
+  }, [maxRadius]);
+
+  return (
+    <div
+      id="ecctrl-joystick"
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activePointerIdRef.current !== null) return;
+        const rect = baseRef.current?.getBoundingClientRect();
+        if (!rect || !knobRef.current) return;
+        activePointerIdRef.current = e.pointerId;
+        centerRef.current = {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic touch events; window listeners still handle release
+        }
+
+        let dx = e.clientX - centerRef.current.x;
+        let dy = e.clientY - centerRef.current.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxRadius) {
+          dx = (dx / dist) * maxRadius;
+          dy = (dy / dist) * maxRadius;
+        }
+        knobRef.current.style.transition = 'none';
+        knobRef.current.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+        const nx = dx / maxRadius;
+        const ny = -dy / maxRadius;
+        if (Math.hypot(nx, ny) >= 0.08) {
+          useJoystickStore.getState().setJoystick(nx, ny, 'default');
+        }
+      }}
+      onLostPointerCapture={(e) => {
+        if (activePointerIdRef.current === e.pointerId) {
+          activePointerIdRef.current = null;
+          centerRef.current = null;
+          if (knobRef.current) {
+            knobRef.current.style.transition = 'transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)';
+            knobRef.current.style.transform = 'translate(-50%, -50%)';
+          }
+          useJoystickStore.getState().resetJoystick('default');
+        }
+      }}
+      style={{
+        position: 'fixed',
+        bottom: '22px',
+        left: '22px',
+        width: '150px',
+        height: '150px',
+        borderRadius: '50%',
+        touchAction: 'none',
+        userSelect: 'none',
+        zIndex: 30,
+      }}
+    >
+      <div
+        ref={baseRef}
+        id="joystick-base"
+        style={{
+          position: 'absolute',
+          top: '50%',
+          left: '50%',
+          transform: 'translate(-50%, -50%)',
+          width: '118px',
+          height: '118px',
+          borderRadius: '50%',
+          background: 'rgba(15, 23, 42, 0.55)',
+          border: '2px solid rgba(255, 255, 255, 0.22)',
+          backdropFilter: 'blur(10px)',
+          boxShadow: '0 8px 30px rgba(0, 0, 0, 0.45)',
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          ref={knobRef}
+          id="joystick-knob"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            width: '50px',
+            height: '50px',
+            borderRadius: '50%',
+            background: 'linear-gradient(135deg, #fbbf24, #f59e0b)',
+            border: '2px solid rgba(255, 255, 255, 0.85)',
+            boxShadow: '0 4px 18px rgba(245, 158, 11, 0.55)',
+            pointerEvents: 'none',
+            willChange: 'transform',
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
  * Touch Device Controls Overlay:
- * - Walking mode: EcctrlJoystick (bottom-left) + Jump, Sprint, Enter Building [E], and Enter Car [F] (bottom-right)
+ * - Walking mode: MobileTrackpad (bottom-left) + Jump, Sprint, Enter Building [E], and Enter Car [F] (bottom-right)
  * - Driving mode: Left/Right Steer buttons (bottom-left) + GAS, REM/MUNDUR, and KELUAR [F] (bottom-right)
  */
 function TouchControlsOverlay() {
@@ -38,6 +216,27 @@ function TouchControlsOverlay() {
   const openBuildingModal = useGameStore((s) => s.openBuildingModal);
   const enterCar = useGameStore((s) => s.enterCar);
   const requestExitCar = useGameStore((s) => s.requestExitCar);
+
+  // Guarantee virtual joystick & touch buttons always reset cleanly on blur, tab switch, or modal/drive change
+  useEffect(() => {
+    const clearAllTouchInputs = () => {
+      useJoystickStore.getState().resetJoystick('default');
+      useButtonStore.getState().resetAllButtons();
+      resetVehicleTouchInput();
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) clearAllTouchInputs();
+    };
+
+    window.addEventListener('blur', clearAllTouchInputs);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', clearAllTouchInputs);
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearAllTouchInputs();
+    };
+  }, [drivingCarId, mode2D, openModalZone, liveEditorOpen]);
 
   if (!touchUI || mode2D || openModalZone || liveEditorOpen) return null;
 
@@ -154,37 +353,9 @@ function TouchControlsOverlay() {
   // === WALKING MODE TOUCH UI ===
   return (
     <div className="touch-hud-none fixed inset-0 z-30 pointer-events-none">
-      {/* Left Virtual Analog Joystick */}
+      {/* Left Multi-Touch-Safe Virtual Trackpad */}
       <div className="pointer-events-auto">
-        <EcctrlJoystick
-          id="default"
-          joystickMaxRadius={48}
-          joystickWrapperStyle={{
-            position: 'fixed',
-            bottom: '22px',
-            left: '22px',
-            width: '150px',
-            height: '150px',
-            zIndex: 30,
-          }}
-          joystickBaseStyle={{
-            width: '118px',
-            height: '118px',
-            borderRadius: '50%',
-            background: 'rgba(15, 23, 42, 0.55)',
-            border: '2px solid rgba(255, 255, 255, 0.22)',
-            backdropFilter: 'blur(10px)',
-            boxShadow: '0 8px 30px rgba(0, 0, 0, 0.45)',
-          }}
-          joystickKnobStyle={{
-            width: '50px',
-            height: '50px',
-            borderRadius: '50%',
-            background: 'linear-gradient(135deg, #fbbf24, #f59e0b)',
-            border: '2px solid rgba(255, 255, 255, 0.85)',
-            boxShadow: '0 4px 18px rgba(245, 158, 11, 0.55)',
-          }}
-        />
+        <MobileTrackpad maxRadius={48} />
       </div>
 
       {/* Right Action Buttons: Jump, Sprint, Contextual Enter Car [F], and Enter Building [E] */}

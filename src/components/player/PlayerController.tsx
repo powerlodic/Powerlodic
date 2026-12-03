@@ -286,18 +286,41 @@ export function PlayerController() {
 
       const joystickState = useJoystickStore.getState().joysticks['default'];
       const buttons = useButtonStore.getState().buttons;
-      const joyActive = joystickState?.active ?? false;
-      const joyMag = joyActive ? Math.hypot(joystickState.x, joystickState.y) : 0;
+      const rawJoyX = joystickState?.active ? joystickState.x : 0;
+      const rawJoyY = joystickState?.active ? joystickState.y : 0;
+      const joyMag = Math.hypot(rawJoyX, rawJoyY);
+      const inDeadzone = joyMag < 0.08;
+      const joyX = inDeadzone ? 0 : rawJoyX;
+      const joyY = inDeadzone ? 0 : rawJoyY;
+
+      const hasKeyboardMove = Boolean(
+        keys.forward || keys.backward || keys.leftward || keys.rightward
+      );
+      const hasJoystickMove = joyX !== 0 || joyY !== 0;
 
       handle.setMovement({
         forward: Boolean(keys.forward),
         backward: Boolean(keys.backward),
         leftward: Boolean(keys.leftward),
         rightward: Boolean(keys.rightward),
-        run: Boolean(keys.run || buttons['sprint'] || joyMag > 0.82),
+        run: Boolean(keys.run || buttons['sprint'] || joyMag > 0.85),
         jump: Boolean(keys.jump || buttons['jump']),
-        joystick: joyActive ? { x: joystickState.x, y: joystickState.y } : undefined,
+        // Always pass an explicit vector (never undefined) so Ecctrl clears movementState.current.joystick on release
+        joystick: { x: joyX, y: joyY },
       });
+
+      // Crisp stop on release: eliminate residual coasting when neither trackpad nor WASD is held
+      if (!hasKeyboardMove && !hasJoystickMove && handle.isOnGround && handle.body) {
+        const lv = handle.body.linvel();
+        const horizSpeed = Math.hypot(lv.x, lv.z);
+        if (horizSpeed > 0.001) {
+          if (horizSpeed < 0.25) {
+            handle.body.setLinvel({ x: 0, y: lv.y, z: 0 }, true);
+          } else {
+            handle.body.setLinvel({ x: lv.x * 0.6, y: lv.y, z: lv.z * 0.6 }, true);
+          }
+        }
+      }
     }
 
     const pos = handle.currPos;
