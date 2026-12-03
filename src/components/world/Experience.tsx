@@ -129,8 +129,8 @@ export function Experience() {
         shadow-normalBias={0.03}
       />
 
-      {/* Rapier Physics World: Realistic GTA City + Drivable Ferraris + Soldier */}
-      <Physics gravity={[0, -20, 0]} paused={mode2D}>
+      {/* Rapier Physics World with smooth visual interpolation enabled */}
+      <Physics gravity={[0, -20, 0]} interpolate={true} paused={mode2D}>
         <CityMap />
         <PlayerController />
       </Physics>

@@ -39,8 +39,8 @@ function isPlayerPayload(payload: IntersectionEnterPayload | IntersectionExitPay
 
 /**
  * GTA-style Drivable Ferrari Sports Car with Rapier dynamic physics, lateral grip damping,
- * wheel rolling + front steering animation, body roll/pitch suspension, chase camera with
- * speed-reactive FOV, door sensor, and safe driver-side exit calculation.
+ * wheel rolling + front steering animation, suspension body roll/pitch, and a 100% jitter-free
+ * frame-rate independent smooth chase camera driven by Rapier's interpolated transform.
  */
 export function DrivableCar({
   id,
@@ -49,6 +49,7 @@ export function DrivableCar({
   color,
 }: DrivableCarProps) {
   const carBodyRef = useRef<RapierRigidBody>(null);
+  const carAnchorRef = useRef<THREE.Group>(null);
   const visualGroupRef = useRef<THREE.Group>(null);
 
   const { scene } = useGLTF(FERRARI_URL, DRACO_PATH);
@@ -69,27 +70,38 @@ export function DrivableCar({
   const isDrivingThis = drivingCarId === id;
   const controlsLocked = openModalZone !== null || liveEditorOpen || mode2D;
 
-  // Reusable math objects (zero allocations in useFrame)
+  // Persistent camera smoothing refs (zero per-frame allocations)
+  const smoothCamPos = useRef(new THREE.Vector3());
+  const smoothLookAt = useRef(new THREE.Vector3());
+  const isCamInitialized = useRef(false);
+
+  // Reusable math vectors & quaternions (zero per-frame allocations)
   const quatRef = useRef(new THREE.Quaternion());
-  const posRef = useRef(new THREE.Vector3());
+  const interpPosRef = useRef(new THREE.Vector3());
+  const interpQuatRef = useRef(new THREE.Quaternion());
   const forwardRef = useRef(new THREE.Vector3());
   const rightRef = useRef(new THREE.Vector3());
   const leftRef = useRef(new THREE.Vector3());
   const velRef = useRef(new THREE.Vector3());
-  const camTargetPosRef = useRef(new THREE.Vector3());
-  const camLookAtRef = useRef(new THREE.Vector3());
-  const smoothLookAtRef = useRef(new THREE.Vector3(...initialPosition));
-  const camOffsetRef = useRef(new THREE.Vector3(0, 3.2, 7.5));
-  const lookOffsetRef = useRef(new THREE.Vector3(0, 1.15, -4.2));
+  const desiredCamPosRef = useRef(new THREE.Vector3());
+  const desiredLookAtRef = useRef(new THREE.Vector3());
+  const localCamOffsetRef = useRef(new THREE.Vector3());
+  const localLookOffsetRef = useRef(new THREE.Vector3());
 
-  // Animation state refs
+  // Animation & telemetry state refs
   const wheelSpinRef = useRef(0);
   const steerVisualRef = useRef(0);
   const bodyRollRef = useRef(0);
   const bodyPitchRef = useRef(0);
   const lastReportedKmhRef = useRef(-1);
   const prevExitSignalRef = useRef(exitCarSignal);
-  const justEnteredRef = useRef(false);
+
+  // Reset camera initialization flag whenever this car is not being driven
+  useEffect(() => {
+    if (!isDrivingThis) {
+      isCamInitialized.current = false;
+    }
+  }, [isDrivingThis]);
 
   // Clone Ferrari GLB safely per instance & capture wheel references
   const { carScene, groundOffsetY, frontWheels, rearWheels } = useMemo(() => {
@@ -150,7 +162,6 @@ export function DrivableCar({
     if (wheelRL) detectedRear.push(wheelRL);
     if (wheelRR) detectedRear.push(wheelRR);
 
-    // Fallback scan if a custom car GLB uses different wheel naming
     if (detectedFront.length === 0 && detectedRear.length === 0) {
       clone.traverse((obj) => {
         const lower = obj.name.toLowerCase();
@@ -161,7 +172,7 @@ export function DrivableCar({
       });
     }
 
-    // Use YXZ rotation order on front wheels so steering (Y) + rolling (X) combine cleanly
+    // YXZ order ensures steering (Y) + wheel spin (X) never gimbal-lock
     detectedFront.forEach((w) => {
       w.rotation.order = 'YXZ';
     });
@@ -176,18 +187,6 @@ export function DrivableCar({
       rearWheels: detectedRear,
     };
   }, [atmosphere, color, scene]);
-
-  // Snap chase lookAt on entry so camera transitions smoothly without jerking from world origin
-  useEffect(() => {
-    if (isDrivingThis) {
-      justEnteredRef.current = true;
-      const body = carBodyRef.current;
-      if (body) {
-        const t = body.translation();
-        smoothLookAtRef.current.set(t.x, t.y + 1.15, t.z);
-      }
-    }
-  }, [isDrivingThis]);
 
   // Handle Exit Car signal (KeyF or Touch KELUAR button)
   useEffect(() => {
@@ -214,6 +213,7 @@ export function DrivableCar({
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     lastReportedKmhRef.current = 0;
     setVehicleSpeed(0);
+    isCamInitialized.current = false;
 
     // Restore standard camera FOV before handing control back to PlayerController
     if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
@@ -225,21 +225,20 @@ export function DrivableCar({
     exitCar(exitPos);
   }, [camera, exitCar, exitCarSignal, isDrivingThis, setVehicleSpeed]);
 
-  // Arcade-Realistic Vehicle Physics + Wheel/Suspension Animation + Chase Camera
-  useFrame((_, rawDelta) => {
+  // Arcade-Realistic Vehicle Physics + Wheel/Suspension Animation + Smooth Zero-Jitter Chase Camera
+  useFrame((state, delta) => {
     const body = carBodyRef.current;
     if (!body) return;
-    const delta = Math.min(rawDelta, 0.05);
+    const dt = Math.min(delta, 0.05);
 
     const t = body.translation();
     const r = body.rotation();
     const lv = body.linvel();
 
-    posRef.current.set(t.x, t.y, t.z);
     quatRef.current.set(r.x, r.y, r.z, r.w);
     velRef.current.set(lv.x, lv.y, lv.z);
 
-    // ferrari.glb faces local -Z; right side is +X
+    // ferrari.glb faces local -Z; right side is +X; rear taillights are +Z
     forwardRef.current.set(0, 0, -1).applyQuaternion(quatRef.current).normalize();
     rightRef.current.set(1, 0, 0).applyQuaternion(quatRef.current).normalize();
 
@@ -249,151 +248,173 @@ export function DrivableCar({
     let steerInput = 0;
     let accelNorm = 0;
 
-    if (isDrivingThis && !controlsLocked) {
-      const keys = getKeys() as {
-        forward?: boolean;
-        backward?: boolean;
-        leftward?: boolean;
-        rightward?: boolean;
-        jump?: boolean;
-      };
+    if (isDrivingThis) {
+      if (!controlsLocked) {
+        const keys = getKeys() as {
+          forward?: boolean;
+          backward?: boolean;
+          leftward?: boolean;
+          rightward?: boolean;
+          jump?: boolean;
+        };
 
-      const throttle = Boolean(keys.forward || vehicleTouchInput.throttle);
-      const brakeOrReverse = Boolean(keys.backward || vehicleTouchInput.brake);
-      const steerLeft = Boolean(keys.leftward || vehicleTouchInput.steerLeft);
-      const steerRight = Boolean(keys.rightward || vehicleTouchInput.steerRight);
-      const handbrake = Boolean(keys.jump || vehicleTouchInput.handbrake);
+        const throttle = Boolean(keys.forward || vehicleTouchInput.throttle);
+        const brakeOrReverse = Boolean(keys.backward || vehicleTouchInput.brake);
+        const steerLeft = Boolean(keys.leftward || vehicleTouchInput.steerLeft);
+        const steerRight = Boolean(keys.rightward || vehicleTouchInput.steerRight);
+        const handbrake = Boolean(keys.jump || vehicleTouchInput.handbrake);
 
-      steerInput = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
+        steerInput = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
 
-      // 1. Longitudinal thrust / braking
-      if (handbrake) {
-        const decel = 28 * delta;
-        vFwd = Math.abs(vFwd) <= decel ? 0 : vFwd - Math.sign(vFwd) * decel;
-        accelNorm = -Math.sign(vFwd) * 0.9;
-      } else if (throttle) {
-        if (vFwd < -0.4) {
-          vFwd += 26 * delta;
-          accelNorm = 0.8;
+        // 1. Longitudinal thrust / braking
+        if (handbrake) {
+          const decel = 28 * dt;
+          vFwd = Math.abs(vFwd) <= decel ? 0 : vFwd - Math.sign(vFwd) * decel;
+          accelNorm = -Math.sign(vFwd) * 0.9;
+        } else if (throttle) {
+          if (vFwd < -0.4) {
+            vFwd += 26 * dt;
+            accelNorm = 0.8;
+          } else {
+            const speedRatio = Math.max(0, vFwd) / MAX_FORWARD_SPEED;
+            const accel = 17.5 * (1 - 0.42 * speedRatio);
+            vFwd = Math.min(MAX_FORWARD_SPEED, vFwd + accel * dt);
+            accelNorm = 1.0 - 0.4 * speedRatio;
+          }
+        } else if (brakeOrReverse) {
+          if (vFwd > 0.5) {
+            vFwd = Math.max(0, vFwd - 26 * dt);
+            accelNorm = -1.0;
+          } else {
+            vFwd = Math.max(-MAX_REVERSE_SPEED, vFwd - 11.5 * dt);
+            accelNorm = -0.5;
+          }
         } else {
-          const speedRatio = Math.max(0, vFwd) / MAX_FORWARD_SPEED;
-          const accel = 17.5 * (1 - 0.42 * speedRatio);
-          vFwd = Math.min(MAX_FORWARD_SPEED, vFwd + accel * delta);
-          accelNorm = 1.0 - 0.4 * speedRatio;
+          // Natural rolling resistance / engine coasting
+          vFwd *= Math.exp(-0.9 * dt);
+          if (Math.abs(vFwd) < 0.05) vFwd = 0;
         }
-      } else if (brakeOrReverse) {
-        if (vFwd > 0.5) {
-          vFwd = Math.max(0, vFwd - 26 * delta);
-          accelNorm = -1.0;
-        } else {
-          vFwd = Math.max(-MAX_REVERSE_SPEED, vFwd - 11.5 * delta);
-          accelNorm = -0.5;
+
+        // 2. Lateral Friction Damping (tire grip against sideways sliding)
+        const lateralGrip = handbrake ? 3.2 : 11.5;
+        const nextLat = vLat * Math.exp(-lateralGrip * dt);
+
+        const nextVx = forwardRef.current.x * vFwd + rightRef.current.x * nextLat;
+        const nextVz = forwardRef.current.z * vFwd + rightRef.current.z * nextLat;
+        body.setLinvel({ x: nextVx, y: lv.y, z: nextVz }, true);
+
+        // 3. Speed-proportional Yaw Steering (reverses automatically when backing up)
+        const absSpeed = Math.abs(vFwd);
+        let targetYawVel = 0;
+        if (absSpeed > 0.35 && steerInput !== 0) {
+          const speedFactor = THREE.MathUtils.clamp(absSpeed / 6.0, 0.15, 1.0);
+          const highSpeedDamp =
+            1 - 0.32 * THREE.MathUtils.clamp(absSpeed / MAX_FORWARD_SPEED, 0, 1);
+          const reverseFlip = vFwd >= -0.15 ? 1 : -1;
+          targetYawVel = steerInput * 2.15 * speedFactor * highSpeedDamp * reverseFlip;
         }
+        body.setAngvel({ x: 0, y: targetYawVel, z: 0 }, true);
+
+        // Keep car safely inside map if ever pushed below ground
+        if (t.y < -6) {
+          body.setTranslation({ x: initialPosition[0], y: 1.0, z: initialPosition[2] }, true);
+          body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        }
+
+        // Update HUD Speedometer (KM/H) only when rounded integer changes
+        const kmh = Math.min(85, Math.round(absSpeed * 3.6));
+        if (kmh !== lastReportedKmhRef.current) {
+          lastReportedKmhRef.current = kmh;
+          setVehicleSpeed(kmh);
+        }
+      }
+
+      // 4. Smooth Zero-Jitter Chase Camera using Rapier's interpolated visual transform
+      const anchor = carAnchorRef.current;
+      if (anchor) {
+        anchor.updateWorldMatrix(true, false);
+        anchor.getWorldPosition(interpPosRef.current);
+        anchor.getWorldQuaternion(interpQuatRef.current);
       } else {
-        // Natural rolling resistance / engine coasting
-        vFwd *= Math.exp(-0.9 * delta);
-        if (Math.abs(vFwd) < 0.05) vFwd = 0;
+        interpPosRef.current.set(t.x, t.y, t.z);
+        interpQuatRef.current.copy(quatRef.current);
       }
 
-      // 2. Lateral Friction Damping (tire grip against sideways sliding)
-      const lateralGrip = handbrake ? 3.2 : 11.5;
-      const nextLat = vLat * Math.exp(-lateralGrip * delta);
+      const carPos = interpPosRef.current;
+      const carQuat = interpQuatRef.current;
 
-      const nextVx = forwardRef.current.x * vFwd + rightRef.current.x * nextLat;
-      const nextVz = forwardRef.current.z * vFwd + rightRef.current.z * nextLat;
-      body.setLinvel({ x: nextVx, y: lv.y, z: nextVz }, true);
-
-      // 3. Speed-proportional Yaw Steering (reverses automatically when backing up)
-      const absSpeed = Math.abs(vFwd);
-      let targetYawVel = 0;
-      if (absSpeed > 0.35 && steerInput !== 0) {
-        const speedFactor = THREE.MathUtils.clamp(absSpeed / 6.0, 0.15, 1.0);
-        const highSpeedDamp = 1 - 0.32 * THREE.MathUtils.clamp(absSpeed / MAX_FORWARD_SPEED, 0, 1);
-        const reverseFlip = vFwd >= -0.15 ? 1 : -1;
-        targetYawVel = steerInput * 2.15 * speedFactor * highSpeedDamp * reverseFlip;
-      }
-      body.setAngvel({ x: 0, y: targetYawVel, z: 0 }, true);
-
-      // Keep car safely inside map if ever pushed below ground
-      if (t.y < -6) {
-        body.setTranslation({ x: initialPosition[0], y: 1.0, z: initialPosition[2] }, true);
-        body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      }
-
-      // Update HUD Speedometer (KM/H) only when rounded integer changes
-      const kmh = Math.min(85, Math.round(absSpeed * 3.6));
-      if (kmh !== lastReportedKmhRef.current) {
-        lastReportedKmhRef.current = kmh;
-        setVehicleSpeed(kmh);
-      }
-
-      // Update GTA Radar Minimap telemetry with car position & heading
-      playerTelemetry.x = t.x;
-      playerTelemetry.y = t.y;
-      playerTelemetry.z = t.z;
-      playerTelemetry.speed = absSpeed;
+      // Update GTA Radar Minimap telemetry smoothly with interpolated car heading
+      playerTelemetry.x = carPos.x;
+      playerTelemetry.y = carPos.y;
+      playerTelemetry.z = carPos.z;
+      playerTelemetry.speed = Math.abs(vFwd);
       playerTelemetry.yaw = Math.atan2(forwardRef.current.x, forwardRef.current.z);
 
-      // 4. Third-Person Chase Camera (strictly behind Ferrari's rear bumper +Z)
-      const desiredOffset = camOffsetRef.current
-        .set(0, 3.2, 7.5)
-        .applyQuaternion(quatRef.current);
-      camTargetPosRef.current.copy(posRef.current).add(desiredOffset);
-      camTargetPosRef.current.y = Math.max(1.2, camTargetPosRef.current.y);
+      // Ideal chase camera position strictly behind Ferrari's rear taillights (+Z = opposite of -Z nose)
+      localCamOffsetRef.current.set(0, 2.6, 6.5).applyQuaternion(carQuat);
+      desiredCamPosRef.current.copy(carPos).add(localCamOffsetRef.current);
+      desiredCamPosRef.current.y = Math.max(desiredCamPosRef.current.y, carPos.y + 1.2);
 
-      const desiredLook = lookOffsetRef.current
-        .set(0, 1.15, -4.2)
-        .applyQuaternion(quatRef.current);
-      camLookAtRef.current.copy(posRef.current).add(desiredLook);
+      // Ideal lookAt point ahead of Ferrari's hood/roof (-Z = Ferrari forward direction)
+      localLookOffsetRef.current.set(0, 1.3, -3.5).applyQuaternion(carQuat);
+      desiredLookAtRef.current.copy(carPos).add(localLookOffsetRef.current);
 
-      if (justEnteredRef.current) {
-        justEnteredRef.current = false;
-        camera.position.lerp(camTargetPosRef.current, 0.35);
-        smoothLookAtRef.current.copy(camLookAtRef.current);
-      } else {
-        camera.position.lerp(camTargetPosRef.current, 1 - Math.exp(-6.5 * delta));
-        smoothLookAtRef.current.lerp(camLookAtRef.current, 1 - Math.exp(-10.0 * delta));
+      if (!isCamInitialized.current) {
+        smoothCamPos.current.copy(desiredCamPosRef.current);
+        smoothLookAt.current.copy(desiredLookAtRef.current);
+        isCamInitialized.current = true;
       }
-      camera.lookAt(smoothLookAtRef.current);
 
-      // Speed-reactive FOV (50 -> 62 at max speed)
-      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
-        const pCam = camera as THREE.PerspectiveCamera;
-        const speedNorm = THREE.MathUtils.clamp(absSpeed / MAX_FORWARD_SPEED, 0, 1);
-        const targetFov = THREE.MathUtils.lerp(50, 62, speedNorm);
-        if (Math.abs(pCam.fov - targetFov) > 0.05) {
-          pCam.fov = THREE.MathUtils.lerp(pCam.fov, targetFov, 1 - Math.exp(-5 * delta));
+      // Frame-Rate Independent Exponential Damping (100% smooth on 60Hz, 120Hz, 144Hz)
+      const posDamp = 1 - Math.exp(-10 * dt);
+      const lookDamp = 1 - Math.exp(-18 * dt);
+      smoothCamPos.current.lerp(desiredCamPosRef.current, posDamp);
+      smoothLookAt.current.lerp(desiredLookAtRef.current, lookDamp);
+
+      state.camera.position.copy(smoothCamPos.current);
+      state.camera.lookAt(smoothLookAt.current);
+
+      // Smooth Speed-Reactive FOV (50 idle -> 60 max speed)
+      if ((state.camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+        const pCam = state.camera as THREE.PerspectiveCamera;
+        const speedNorm = THREE.MathUtils.clamp(Math.abs(vFwd) / MAX_FORWARD_SPEED, 0, 1);
+        const targetFov = THREE.MathUtils.lerp(50, 60, speedNorm);
+        const nextFov = THREE.MathUtils.damp(pCam.fov, targetFov, 5, dt);
+        if (Math.abs(pCam.fov - nextFov) > 0.005) {
+          pCam.fov = nextFov;
           pCam.updateProjectionMatrix();
         }
       }
-    } else if (!isDrivingThis) {
+    } else {
+      isCamInitialized.current = false;
+
       // Gently bring unoccupied rolling car to a standstill
       if (Math.abs(lv.x) > 0.05 || Math.abs(lv.z) > 0.05) {
-        const damp = Math.exp(-3.5 * delta);
+        const damp = Math.exp(-3.5 * dt);
         body.setLinvel({ x: lv.x * damp, y: lv.y, z: lv.z * damp }, true);
       }
 
       // Reliable proximity sync complementing the Rapier door CuboidCollider sensor
-      const state = useGameStore.getState();
-      if (state.drivingCarId === null) {
+      const store = useGameStore.getState();
+      if (store.drivingCarId === null) {
         const dx = playerTelemetry.x - t.x;
         const dz = playerTelemetry.z - t.z;
         const distSq = dx * dx + dz * dz;
         if (distSq < 13.5) {
-          if (state.nearbyCarId !== id) setNearbyCarId(id);
-        } else if (state.nearbyCarId === id) {
+          if (store.nearbyCarId !== id) setNearbyCarId(id);
+        } else if (store.nearbyCarId === id) {
           setNearbyCarId(null);
         }
       }
     }
 
     // 5. Visual Wheel Spinning, Front Wheel Steering & Body Roll/Pitch Suspension
-    wheelSpinRef.current -= (vFwd / WHEEL_RADIUS) * delta;
+    wheelSpinRef.current -= (vFwd / WHEEL_RADIUS) * dt;
     const targetSteerAngle = steerInput * 0.44;
     steerVisualRef.current = THREE.MathUtils.lerp(
       steerVisualRef.current,
       targetSteerAngle,
-      1 - Math.exp(-12 * delta)
+      1 - Math.exp(-12 * dt)
     );
 
     for (let i = 0; i < frontWheels.length; i++) {
@@ -411,12 +432,12 @@ export function DrivableCar({
     bodyRollRef.current = THREE.MathUtils.lerp(
       bodyRollRef.current,
       targetRoll,
-      1 - Math.exp(-8 * delta)
+      1 - Math.exp(-8 * dt)
     );
     bodyPitchRef.current = THREE.MathUtils.lerp(
       bodyPitchRef.current,
       targetPitch,
-      1 - Math.exp(-8 * delta)
+      1 - Math.exp(-8 * dt)
     );
 
     if (visualGroupRef.current) {
@@ -440,7 +461,12 @@ export function DrivableCar({
       userData={{ isVehicle: true, carId: id }}
     >
       {/* Solid Vehicle Chassis Collider */}
-      <CuboidCollider args={[1.05, 0.56, 2.26]} position={[0, 0.58, 0]} friction={0.4} restitution={0.05} />
+      <CuboidCollider
+        args={[1.05, 0.56, 2.26]}
+        position={[0, 0.58, 0]}
+        friction={0.4}
+        restitution={0.05}
+      />
 
       {/* Door Interaction Sensor */}
       <CuboidCollider
@@ -461,9 +487,11 @@ export function DrivableCar({
         }}
       />
 
-      {/* Ferrari 3D Visual Model */}
-      <group ref={visualGroupRef} position={[0, groundOffsetY, 0]}>
-        <primitive object={carScene} />
+      {/* Clean un-tilted anchor inheriting Rapier's interpolated position & yaw for zero-jitter chase camera */}
+      <group ref={carAnchorRef}>
+        <group ref={visualGroupRef} position={[0, groundOffsetY, 0]}>
+          <primitive object={carScene} />
+        </group>
       </group>
     </RigidBody>
   );

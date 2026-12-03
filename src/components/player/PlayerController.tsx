@@ -210,9 +210,14 @@ export function PlayerController() {
 
     const camCtrl = cameraControlsRef.current;
     if (camCtrl) {
-      const camX = ex;
-      const camY = ey + 2.4;
-      const camZ = ez + 6.2;
+      const dx = camera.position.x - ex;
+      const dz = camera.position.z - ez;
+      const horizLen = Math.hypot(dx, dz);
+      const dirX = horizLen > 0.2 ? dx / horizLen : 0;
+      const dirZ = horizLen > 0.2 ? dz / horizLen : 1;
+      const camX = ex + dirX * 6.4;
+      const camY = Math.max(ey + 2.3, camera.position.y);
+      const camZ = ez + dirZ * 6.4;
       void camCtrl.setLookAt(camX, camY, camZ, ex, ey + 0.65, ez, false);
       prevTargetRef.current.set(ex, ey + 0.65, ez);
     }
@@ -344,19 +349,22 @@ export function PlayerController() {
 
   return (
     <>
-      <EcctrlCameraControls
-        ref={cameraControlsRef}
-        makeDefault={!isDriving}
-        enabled={!controlsLocked}
-        minDistance={3.4}
-        maxDistance={15}
-        minPolarAngle={0.3}
-        maxPolarAngle={Math.PI / 2 - 0.06}
-        smoothTime={0.14}
-        draggingSmoothTime={0.08}
-        dollySpeed={0.6}
-        truckSpeed={0}
-      />
+      {/* Unmount EcctrlCameraControls while driving so camera-controls never fights DrivableCar chase camera */}
+      {!isDriving && (
+        <EcctrlCameraControls
+          ref={cameraControlsRef}
+          makeDefault
+          enabled={!controlsLocked}
+          minDistance={3.4}
+          maxDistance={15}
+          minPolarAngle={0.3}
+          maxPolarAngle={Math.PI / 2 - 0.06}
+          smoothTime={0.14}
+          draggingSmoothTime={0.08}
+          dollySpeed={0.6}
+          truckSpeed={0}
+        />
+      )}
 
       <Ecctrl
         ref={ecctrlRef}
